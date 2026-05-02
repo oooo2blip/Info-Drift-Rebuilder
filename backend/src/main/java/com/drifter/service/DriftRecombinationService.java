@@ -90,100 +90,175 @@ public class DriftRecombinationService {
         return fragments.get(fragments.size() - 1);
     }
     
+    @lombok.Data
+    @lombok.AllArgsConstructor
+    private static class Token {
+        enum Type { WORD, PUNCTUATION, WHITESPACE }
+        private Type type;
+        private String value;
+        private int originalIndex;
+    }
+    
     private String applyMutation(String content) {
-        List<String> words = splitIntoWords(content);
-        if (words.size() < 2) {
+        List<Token> tokens = tokenize(content);
+        List<Token> wordTokens = tokens.stream()
+                .filter(t -> t.getType() == Token.Type.WORD)
+                .collect(Collectors.toList());
+        
+        if (wordTokens.size() < 2) {
             return content;
         }
         
         int mutationType = random.nextInt(3);
         
         return switch (mutationType) {
-            case 0 -> deleteRandomWord(words);
-            case 1 -> rearrangeWords(words);
-            case 2 -> insertRandomWord(words);
+            case 0 -> deleteRandomWord(tokens, wordTokens);
+            case 1 -> rearrangeWords(tokens, wordTokens);
+            case 2 -> insertRandomWord(tokens, wordTokens);
             default -> content;
         };
     }
     
-    private List<String> splitIntoWords(String content) {
-        List<String> words = new ArrayList<>();
-        StringBuilder current = new StringBuilder();
+    private List<Token> tokenize(String content) {
+        List<Token> tokens = new ArrayList<>();
+        StringBuilder currentWord = new StringBuilder();
+        int index = 0;
         
         for (char c : content.toCharArray()) {
-            if (Character.isWhitespace(c) || isPunctuation(c)) {
-                if (current.length() > 0) {
-                    words.add(current.toString());
-                    current = new StringBuilder();
+            if (Character.isWhitespace(c)) {
+                if (currentWord.length() > 0) {
+                    tokens.add(new Token(Token.Type.WORD, currentWord.toString(), index++));
+                    currentWord = new StringBuilder();
                 }
-                words.add(String.valueOf(c));
+                tokens.add(new Token(Token.Type.WHITESPACE, String.valueOf(c), -1));
+            } else if (isPunctuation(c)) {
+                if (currentWord.length() > 0) {
+                    tokens.add(new Token(Token.Type.WORD, currentWord.toString(), index++));
+                    currentWord = new StringBuilder();
+                }
+                tokens.add(new Token(Token.Type.PUNCTUATION, String.valueOf(c), -1));
             } else {
-                current.append(c);
+                currentWord.append(c);
             }
         }
         
-        if (current.length() > 0) {
-            words.add(current.toString());
+        if (currentWord.length() > 0) {
+            tokens.add(new Token(Token.Type.WORD, currentWord.toString(), index));
         }
         
-        return words;
+        return tokens;
+    }
+    
+    private String reconstruct(List<Token> tokens) {
+        StringBuilder result = new StringBuilder();
+        for (Token token : tokens) {
+            result.append(token.getValue());
+        }
+        return result.toString();
     }
     
     private boolean isPunctuation(char c) {
         return "，。、；：""''（）【】《》！？、,.!?;:'\"()[]{}".indexOf(c) != -1;
     }
     
-    private String deleteRandomWord(List<String> words) {
-        List<String> meaningfulWords = words.stream()
-                .filter(w -> !w.trim().isEmpty() && !isPunctuation(w.charAt(0)))
-                .collect(Collectors.toList());
-        
-        if (meaningfulWords.size() <= 1) {
-            return String.join("", words);
+    private String deleteRandomWord(List<Token> tokens, List<Token> wordTokens) {
+        if (wordTokens.size() <= 1) {
+            return reconstruct(tokens);
         }
         
-        String wordToRemove = meaningfulWords.get(random.nextInt(meaningfulWords.size()));
-        List<String> result = new ArrayList<>(words);
-        result.remove(wordToRemove);
+        Token wordToRemove = wordTokens.get(random.nextInt(wordTokens.size()));
         
-        return String.join("", result);
+        List<Token> result = new ArrayList<>();
+        boolean removed = false;
+        int wordIndex = 0;
+        
+        for (Token token : tokens) {
+            if (token.getType() == Token.Type.WORD) {
+                if (!removed && token.getOriginalIndex() == wordToRemove.getOriginalIndex()) {
+                    removed = true;
+                } else {
+                    Token newToken = new Token(token.getType(), token.getValue(), wordIndex++);
+                    result.add(newToken);
+                }
+            } else {
+                result.add(token);
+            }
+        }
+        
+        return reconstruct(result);
     }
     
-    private String rearrangeWords(List<String> words) {
-        List<String> meaningfulWords = words.stream()
-                .filter(w -> !w.trim().isEmpty() && !isPunctuation(w.charAt(0)))
-                .collect(Collectors.toList());
-        
-        if (meaningfulWords.size() < 3) {
-            return String.join("", words);
+    private String rearrangeWords(List<Token> tokens, List<Token> wordTokens) {
+        if (wordTokens.size() < 3) {
+            return reconstruct(tokens);
         }
         
-        int startIdx = random.nextInt(meaningfulWords.size() - 2);
-        int endIdx = startIdx + random.nextInt(2) + 2;
-        if (endIdx > meaningfulWords.size()) endIdx = meaningfulWords.size();
+        int wordCount = wordTokens.size();
+        int rangeSize = Math.min(4, wordCount);
+        int startIdx = random.nextInt(wordCount - rangeSize + 1);
+        int endIdx = startIdx + rangeSize;
         
-        List<String> subList = new ArrayList<>(meaningfulWords.subList(startIdx, endIdx));
+        List<Token> subList = new ArrayList<>(wordTokens.subList(startIdx, endIdx));
         java.util.Collections.shuffle(subList, random);
         
+        List<Token> newWordTokens = new ArrayList<>(wordTokens);
         for (int i = startIdx; i < endIdx; i++) {
-            meaningfulWords.set(i, subList.get(i - startIdx));
+            Token shuffledToken = subList.get(i - startIdx);
+            newWordTokens.set(i, new Token(Token.Type.WORD, shuffledToken.getValue(), i));
         }
         
-        return String.join(" ", meaningfulWords);
+        for (int i = 0; i < newWordTokens.size(); i++) {
+            if (i < startIdx || i >= endIdx) {
+                newWordTokens.set(i, new Token(Token.Type.WORD, newWordTokens.get(i).getValue(), i));
+            }
+        }
+        
+        List<Token> result = new ArrayList<>();
+        int wordIndex = 0;
+        
+        for (Token token : tokens) {
+            if (token.getType() == Token.Type.WORD) {
+                if (wordIndex < newWordTokens.size()) {
+                    result.add(newWordTokens.get(wordIndex));
+                }
+                wordIndex++;
+            } else {
+                result.add(token);
+            }
+        }
+        
+        return reconstruct(result);
     }
     
-    private String insertRandomWord(List<String> words) {
-        String randomWord = RANDOM_WORDS.get(random.nextInt(RANDOM_WORDS.size()));
-        int insertPos = random.nextInt(words.size() + 1);
-        
-        List<String> result = new ArrayList<>(words);
-        if (insertPos > 0 && !isPunctuation(result.get(insertPos - 1).charAt(0))) {
-            result.add(insertPos, " " + randomWord);
-        } else {
-            result.add(insertPos, randomWord);
+    private String insertRandomWord(List<Token> tokens, List<Token> wordTokens) {
+        if (wordTokens.isEmpty()) {
+            return reconstruct(tokens);
         }
         
-        return String.join("", result);
+        String randomWord = RANDOM_WORDS.get(random.nextInt(RANDOM_WORDS.size()));
+        int insertWordPos = random.nextInt(wordTokens.size() + 1);
+        
+        List<Token> result = new ArrayList<>();
+        int wordIndex = 0;
+        boolean inserted = false;
+        
+        for (Token token : tokens) {
+            if (token.getType() == Token.Type.WORD) {
+                if (!inserted && wordIndex == insertWordPos) {
+                    result.add(new Token(Token.Type.WORD, randomWord, wordIndex++));
+                    inserted = true;
+                }
+                result.add(new Token(token.getType(), token.getValue(), wordIndex++));
+            } else {
+                result.add(token);
+            }
+        }
+        
+        if (!inserted) {
+            result.add(new Token(Token.Type.WORD, randomWord, wordIndex));
+        }
+        
+        return reconstruct(result);
     }
     
     private Fragment createNoiseFragment() {
