@@ -1,0 +1,15 @@
+com\drifter\service\FragmentService.class
+com\drifter\repository\EvolutionRelationRepository.class
+com\drifter\config\WebConfig.class
+com\drifter\controller\DriftController.class
+com\drifter\scheduler\DriftScheduler.class
+com\drifter\entity\EvolutionLog.class
+com\drifter\repository\EvolutionLogRepository.class
+com\drifter\service\DriftRecombinationService.class
+com\drifter\entity\EvolutionRelation.class
+com\drifter\controller\EvolutionController.class
+com\drifter\controller\FragmentController.class
+com\drifter\InfoDrifterApplication.class
+com\drifter\entity\Fragment.class
+com\drifter\service\DriftRecombinationService$RecombinationResult.class
+com\drifter\repository\FragmentRepository.class
