@@ -13,6 +13,7 @@
           v-model="newFragment.content" 
           placeholder="输入碎片内容..."
           rows="3"
+          :disabled="isCreating"
         ></textarea>
       </div>
       <div class="form-row">
@@ -21,6 +22,7 @@
           <input 
             v-model="newFragment.tags" 
             placeholder="标签（逗号分隔）"
+            :disabled="isCreating"
           />
         </div>
         <div class="form-group">
@@ -30,11 +32,20 @@
             v-model.number="newFragment.weight" 
             min="0.1"
             step="0.1"
+            :disabled="isCreating"
           />
         </div>
       </div>
-      <button class="btn-primary" @click="handleCreate" :disabled="!newFragment.content">
-        创建碎片
+      <button 
+        class="btn-primary" 
+        @click="handleCreate" 
+        :disabled="!canCreate"
+      >
+        <span v-if="isCreating">
+          <span class="loading-spinner"></span>
+          创建中...
+        </span>
+        <span v-else>创建碎片</span>
       </button>
     </div>
     
@@ -43,7 +54,7 @@
         v-for="fragment in fragments" 
         :key="fragment.id" 
         class="fragment-item card"
-        :class="{ disabled: fragment.isDisabled }"
+        :class="{ disabled: fragment.isDisabled, loading: isFragmentLoading(fragment.id) }"
       >
         <div class="fragment-header">
           <span class="fragment-id">#{{ fragment.id }}</span>
@@ -66,20 +77,45 @@
         </div>
         
         <div class="fragment-actions">
-          <button class="btn-sm btn-success" @click="$emit('increase-weight', fragment.id)">
-            +权重
+          <button 
+            class="btn-sm btn-success" 
+            @click="$emit('increase-weight', fragment.id)"
+            :disabled="loadingIds.increasingWeight?.has(fragment.id)"
+          >
+            <span v-if="loadingIds.increasingWeight?.has(fragment.id)">
+              <span class="loading-spinner-small"></span>
+            </span>
+            <span v-else>+权重</span>
           </button>
-          <button class="btn-sm btn-secondary" @click="$emit('decrease-weight', fragment.id)">
-            -权重
+          <button 
+            class="btn-sm btn-secondary" 
+            @click="$emit('decrease-weight', fragment.id)"
+            :disabled="loadingIds.decreasingWeight?.has(fragment.id)"
+          >
+            <span v-if="loadingIds.decreasingWeight?.has(fragment.id)">
+              <span class="loading-spinner-small"></span>
+            </span>
+            <span v-else>-权重</span>
           </button>
           <button 
             class="btn-sm btn-secondary" 
             @click="$emit('toggle-disable', fragment.id, fragment.isDisabled)"
+            :disabled="loadingIds.togglingDisable?.has(fragment.id)"
           >
-            {{ fragment.isDisabled ? '启用' : '禁用' }}
+            <span v-if="loadingIds.togglingDisable?.has(fragment.id)">
+              <span class="loading-spinner-small"></span>
+            </span>
+            <span v-else>{{ fragment.isDisabled ? '启用' : '禁用' }}</span>
           </button>
-          <button class="btn-sm btn-danger" @click="confirmDelete(fragment)">
-            删除
+          <button 
+            class="btn-sm btn-danger" 
+            @click="confirmDelete(fragment)"
+            :disabled="loadingIds.deleting?.has(fragment.id)"
+          >
+            <span v-if="loadingIds.deleting?.has(fragment.id)">
+              <span class="loading-spinner-small"></span>
+            </span>
+            <span v-else>删除</span>
           </button>
         </div>
       </div>
@@ -92,12 +128,25 @@
 </template>
 
 <script setup>
-import { ref, reactive } from 'vue'
+import { ref, reactive, computed } from 'vue'
 
 const props = defineProps({
   fragments: {
     type: Array,
     default: () => []
+  },
+  isCreating: {
+    type: Boolean,
+    default: false
+  },
+  loadingIds: {
+    type: Object,
+    default: () => ({
+      deleting: new Set(),
+      increasingWeight: new Set(),
+      decreasingWeight: new Set(),
+      togglingDisable: new Set()
+    })
   }
 })
 
@@ -109,8 +158,23 @@ const newFragment = reactive({
   weight: 1.0
 })
 
+const canCreate = computed(() => {
+  if (props.isCreating) return false
+  if (!newFragment.content || !newFragment.content.trim()) return false
+  return true
+})
+
+const isFragmentLoading = (id) => {
+  return (
+    props.loadingIds.deleting?.has(id) ||
+    props.loadingIds.increasingWeight?.has(id) ||
+    props.loadingIds.decreasingWeight?.has(id) ||
+    props.loadingIds.togglingDisable?.has(id)
+  )
+}
+
 const handleCreate = () => {
-  if (!newFragment.content.trim()) return
+  if (!canCreate.value) return
   
   emit('create', {
     content: newFragment.content.trim(),
@@ -124,6 +188,7 @@ const handleCreate = () => {
 }
 
 const confirmDelete = (fragment) => {
+  if (props.loadingIds.deleting?.has(fragment.id)) return
   if (confirm(`确定要删除碎片 #${fragment.id} 吗？`)) {
     emit('delete', fragment.id)
   }
@@ -180,6 +245,12 @@ const confirmDelete = (fragment) => {
   margin-bottom: 4px;
 }
 
+.form-group input:disabled,
+.form-group textarea:disabled {
+  background-color: #f1f5f9;
+  cursor: not-allowed;
+}
+
 .form-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -203,6 +274,10 @@ const confirmDelete = (fragment) => {
 .fragment-item.disabled {
   opacity: 0.5;
   background: #f1f5f9;
+}
+
+.fragment-item.loading {
+  opacity: 0.7;
 }
 
 .fragment-item:hover {
@@ -260,6 +335,45 @@ const confirmDelete = (fragment) => {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.fragment-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.loading-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-radius: 50%;
+  border-top-color: #fff;
+  animation: spin 0.8s ease-in-out infinite;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.loading-spinner-small {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-radius: 50%;
+  border-top-color: #fff;
+  animation: spin 0.8s ease-in-out infinite;
+  vertical-align: middle;
+}
+
+.btn-secondary .loading-spinner-small {
+  border-color: rgba(100, 116, 139, 0.3);
+  border-top-color: #64748b;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .empty-state {

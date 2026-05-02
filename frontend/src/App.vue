@@ -1,5 +1,7 @@
 <template>
   <div class="app-container">
+    <Toast ref="toastRef" />
+    
     <header class="app-header">
       <div class="header-title">
         <h1>信息漂流重组器</h1>
@@ -14,10 +16,19 @@
           class="btn-primary" 
           :class="{ active: isRunning }"
           @click="toggleDrift"
+          :disabled="isTogglingDrift"
         >
-          {{ isRunning ? '暂停' : '开始' }}
+          <span v-if="isTogglingDrift">{{ isRunning ? '暂停中...' : '开始中...' }}</span>
+          <span v-else>{{ isRunning ? '暂停' : '开始' }}</span>
         </button>
-        <button class="btn-secondary" @click="triggerOnce">手动触发</button>
+        <button 
+          class="btn-secondary" 
+          @click="triggerOnce"
+          :disabled="isTriggering"
+        >
+          <span v-if="isTriggering">触发中...</span>
+          <span v-else>手动触发</span>
+        </button>
       </div>
     </header>
     
@@ -25,6 +36,8 @@
       <section class="panel left-panel">
         <FragmentPool 
           :fragments="fragments"
+          :is-creating="isCreating"
+          :loading-ids="loadingIds"
           @refresh="loadFragments"
           @create="createFragment"
           @delete="deleteFragment"
@@ -49,20 +62,45 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import { fragmentApi, driftApi, evolutionApi } from './api'
 import FragmentPool from './components/FragmentPool.vue'
 import EvolutionArea from './components/EvolutionArea.vue'
 import EvolutionLog from './components/EvolutionLog.vue'
+import Toast from './components/Toast.vue'
+
+const toastRef = ref(null)
 
 const fragments = ref([])
 const recentResults = ref([])
 const evolutionLogs = ref([])
 const isRunning = ref(true)
 
+const isCreating = ref(false)
+const isTriggering = ref(false)
+const isTogglingDrift = ref(false)
+const loadingIds = reactive({
+  deleting: new Set(),
+  increasingWeight: new Set(),
+  decreasingWeight: new Set(),
+  togglingDisable: new Set()
+})
+
 let pollTimer = null
 let logTimer = null
 let fragmentTimer = null
+
+const showSuccess = (message) => {
+  if (toastRef.value) {
+    toastRef.value.success(message)
+  }
+}
+
+const showError = (message) => {
+  if (toastRef.value) {
+    toastRef.value.error(message)
+  }
+}
 
 const loadFragments = async () => {
   try {
@@ -101,77 +139,118 @@ const loadStatus = async () => {
 }
 
 const toggleDrift = async () => {
+  isTogglingDrift.value = true
   try {
     if (isRunning.value) {
       await driftApi.pause()
+      showSuccess('漂移重组已暂停')
     } else {
       await driftApi.start()
+      showSuccess('漂移重组已开始')
     }
     isRunning.value = !isRunning.value
   } catch (e) {
     console.error('切换状态失败:', e)
+    showError('切换状态失败：' + (e.message || '未知错误'))
+  } finally {
+    isTogglingDrift.value = false
   }
 }
 
 const triggerOnce = async () => {
+  isTriggering.value = true
   try {
-    await driftApi.trigger()
+    const res = await driftApi.trigger()
     await Promise.all([
       loadRecentResults(),
       loadLogs(),
       loadFragments()
     ])
+    if (res.data.success) {
+      showSuccess('重组成功！新碎片已生成')
+    } else {
+      showError(res.data.message || '重组失败')
+    }
   } catch (e) {
     console.error('手动触发失败:', e)
+    showError('手动触发失败：' + (e.message || '未知错误'))
+  } finally {
+    isTriggering.value = false
   }
 }
 
 const createFragment = async (data) => {
+  isCreating.value = true
   try {
     await fragmentApi.create(data)
     await loadFragments()
+    showSuccess('碎片创建成功')
   } catch (e) {
     console.error('创建碎片失败:', e)
+    showError('创建碎片失败：' + (e.message || '未知错误'))
+  } finally {
+    isCreating.value = false
   }
 }
 
 const deleteFragment = async (id) => {
+  loadingIds.deleting.add(id)
   try {
     await fragmentApi.delete(id)
     await loadFragments()
+    showSuccess(`碎片 #${id} 已删除`)
   } catch (e) {
     console.error('删除碎片失败:', e)
+    showError('删除碎片失败：' + (e.message || '未知错误'))
+  } finally {
+    loadingIds.deleting.delete(id)
   }
 }
 
 const increaseWeight = async (id) => {
+  loadingIds.increasingWeight.add(id)
   try {
     await fragmentApi.increaseWeight(id)
     await loadFragments()
+    showSuccess(`碎片 #${id} 权重已提升`)
   } catch (e) {
     console.error('增加权重失败:', e)
+    showError('增加权重失败：' + (e.message || '未知错误'))
+  } finally {
+    loadingIds.increasingWeight.delete(id)
   }
 }
 
 const decreaseWeight = async (id) => {
+  loadingIds.decreasingWeight.add(id)
   try {
     await fragmentApi.decreaseWeight(id)
     await loadFragments()
+    showSuccess(`碎片 #${id} 权重已降低`)
   } catch (e) {
     console.error('降低权重失败:', e)
+    showError('降低权重失败：' + (e.message || '未知错误'))
+  } finally {
+    loadingIds.decreasingWeight.delete(id)
   }
 }
 
 const toggleDisable = async (id, isDisabled) => {
+  loadingIds.togglingDisable.add(id)
   try {
     if (isDisabled) {
       await fragmentApi.enable(id)
+      showSuccess(`碎片 #${id} 已启用`)
     } else {
       await fragmentApi.disable(id)
+      showSuccess(`碎片 #${id} 已禁用`)
     }
     await loadFragments()
   } catch (e) {
     console.error('切换禁用状态失败:', e)
+    showError('切换禁用状态失败：' + (e.message || '未知错误'))
+  } finally {
+    loadingIds.togglingDisable.delete(id)
   }
 }
 
@@ -294,6 +373,11 @@ onUnmounted(() => {
   border: 1px solid var(--border-color);
   box-shadow: var(--shadow-sm);
   overflow: hidden;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 
 @media (max-width: 1200px) {
