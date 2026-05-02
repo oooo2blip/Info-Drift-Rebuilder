@@ -19,28 +19,34 @@
         :key="index"
         class="recombination-card card"
         :class="[
-          { latest: index === 0 },
+          { latest: index === 0, conflict: result.isConflict },
           `type-${result.newFragment?.type?.toLowerCase() || 'normal'}`
         ]"
       >
         <div class="card-header">
           <div class="header-left">
             <span class="combination-type" :class="result.combinationType?.toLowerCase()">
-              {{ result.combinationType === 'SIMPLE_CONCAT' ? '简单拼接' : '模板生成' }}
+              {{ getCombinationTypeLabel(result.combinationType) }}
             </span>
             <span v-if="result.isMutated" class="mutated-indicator">
               ⚡ 已突变
+            </span>
+            <span v-if="result.isConflict" class="conflict-indicator">
+              ⚔️ 阵营冲突
             </span>
           </div>
           <span v-if="index === 0" class="latest-badge">最新</span>
         </div>
         
         <div class="parents-container">
-          <div class="parent-item">
+          <div class="parent-item" :class="`faction-${(result.fragmentA?.faction || 'neutral').toLowerCase()}`">
             <span class="parent-label">A</span>
             <div class="parent-content">
               <div class="parent-meta">
                 <span class="fragment-ref">#{{ result.fragmentA?.id }}</span>
+                <span class="faction-badge small" :class="result.fragmentA?.faction?.toLowerCase()">
+                  {{ getFactionLabel(result.fragmentA?.faction) }}
+                </span>
                 <span class="type-badge small" :class="result.fragmentA?.type?.toLowerCase()">
                   {{ getTypeLabel(result.fragmentA?.type) }}
                 </span>
@@ -51,14 +57,17 @@
           </div>
           
           <div class="combination-arrow">
-            <span>+</span>
+            <span>{{ result.isConflict ? '⚔️' : '+'}}</span>
           </div>
           
-          <div class="parent-item">
+          <div class="parent-item" :class="`faction-${(result.fragmentB?.faction || 'neutral').toLowerCase()}`">
             <span class="parent-label">B</span>
             <div class="parent-content">
               <div class="parent-meta">
                 <span class="fragment-ref">#{{ result.fragmentB?.id }}</span>
+                <span class="faction-badge small" :class="result.fragmentB?.faction?.toLowerCase()">
+                  {{ getFactionLabel(result.fragmentB?.faction) }}
+                </span>
                 <span class="type-badge small" :class="result.fragmentB?.type?.toLowerCase()">
                   {{ getTypeLabel(result.fragmentB?.type) }}
                 </span>
@@ -71,15 +80,21 @@
         
         <div class="result-arrow">↓</div>
         
-        <div class="new-fragment" :class="{ mutated: result.isMutated }">
+        <div class="new-fragment" :class="{ mutated: result.isMutated, conflict: result.isConflict }">
           <div class="new-header">
             <span class="new-label">新碎片</span>
             <span class="fragment-ref">#{{ result.newFragment?.id }}</span>
+            <span class="faction-badge" :class="result.newFragment?.faction?.toLowerCase()">
+              {{ getFactionLabel(result.newFragment?.faction) }}
+            </span>
             <span class="type-badge" :class="result.newFragment?.type?.toLowerCase()">
               {{ getTypeLabel(result.newFragment?.type) }}
             </span>
             <span class="gen-badge">G{{ result.newFragment?.generation || 1 }}</span>
             <span class="weight-info">权重: {{ result.newFragment?.weight?.toFixed(1) }}</span>
+            <span v-if="result.newFragment?.influenceScore != null" class="influence-info">
+              影响: {{ (result.newFragment.influenceScore || 0).toFixed(2) }}
+            </span>
           </div>
           <p class="new-content">{{ result.newFragment?.content }}</p>
         </div>
@@ -114,6 +129,24 @@ const getTypeLabel = (type) => {
     'CORE': '核心'
   }
   return labels[type] || '普通'
+}
+
+const getFactionLabel = (faction) => {
+  const labels = {
+    'A': 'A阵营',
+    'B': 'B阵营',
+    'NEUTRAL': '中立'
+  }
+  return labels[faction] || '中立'
+}
+
+const getCombinationTypeLabel = (type) => {
+  const labels = {
+    'SIMPLE_CONCAT': '简单拼接',
+    'TEMPLATE': '模板生成',
+    'CONFLICT': '冲突碎片'
+  }
+  return labels[type] || '未知'
 }
 </script>
 
@@ -199,6 +232,11 @@ const getTypeLabel = (type) => {
   background: linear-gradient(135deg, #fefce8 0%, #ffffff 100%);
 }
 
+.recombination-card.conflict {
+  border: 2px solid #f43f5e;
+  background: linear-gradient(135deg, #fef2f2 0%, #ffffff 100%);
+}
+
 .recombination-card:hover {
   box-shadow: var(--shadow-md);
 }
@@ -214,6 +252,7 @@ const getTypeLabel = (type) => {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .combination-type {
@@ -233,6 +272,11 @@ const getTypeLabel = (type) => {
   color: #065f46;
 }
 
+.combination-type.conflict {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
 .mutated-indicator {
   font-size: 11px;
   font-weight: 600;
@@ -241,6 +285,15 @@ const getTypeLabel = (type) => {
   background: #fef3c7;
   color: #d97706;
   animation: pulse 2s infinite;
+}
+
+.conflict-indicator {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 20px;
+  background: #fee2e2;
+  color: #dc2626;
 }
 
 .latest-badge {
@@ -276,6 +329,21 @@ const getTypeLabel = (type) => {
   background: #f8fafc;
   border-radius: 8px;
   padding: 12px;
+  border-left: 3px solid #e2e8f0;
+}
+
+.parent-item.faction-a {
+  border-left-color: #3b82f6;
+  background: linear-gradient(to right, rgba(59, 130, 246, 0.05), #f8fafc);
+}
+
+.parent-item.faction-b {
+  border-left-color: #ec4899;
+  background: linear-gradient(to right, rgba(236, 72, 153, 0.05), #f8fafc);
+}
+
+.parent-item.faction-neutral {
+  border-left-color: #94a3b8;
 }
 
 .parent-label {
@@ -309,6 +377,33 @@ const getTypeLabel = (type) => {
   font-size: 11px;
   color: var(--text-secondary);
   font-weight: 500;
+}
+
+.faction-badge {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-weight: 600;
+}
+
+.faction-badge.small {
+  font-size: 9px;
+  padding: 1px 4px;
+}
+
+.faction-badge.a {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.faction-badge.b {
+  background: #fce7f3;
+  color: #db2777;
+}
+
+.faction-badge.neutral {
+  background: #f1f5f9;
+  color: #64748b;
 }
 
 .type-badge {
@@ -392,6 +487,11 @@ const getTypeLabel = (type) => {
   border-color: #fbbf24;
 }
 
+.new-fragment.conflict {
+  background: linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%);
+  border-color: #fca5a5;
+}
+
 .new-header {
   display: flex;
   align-items: center;
@@ -409,9 +509,12 @@ const getTypeLabel = (type) => {
   border-radius: 4px;
 }
 
-.weight-info {
+.weight-info, .influence-info {
   font-size: 11px;
   color: var(--text-secondary);
+}
+
+.influence-info {
   margin-left: auto;
 }
 

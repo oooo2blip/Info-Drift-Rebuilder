@@ -30,6 +30,11 @@ public class FragmentService {
     
     @Transactional
     public Fragment createFragment(String content, String tags, Double weight) {
+        return createFragment(content, tags, weight, Fragment.Faction.NEUTRAL);
+    }
+    
+    @Transactional
+    public Fragment createFragment(String content, String tags, Double weight, Fragment.Faction faction) {
         Fragment fragment = new Fragment();
         fragment.setContent(content);
         fragment.setTags(tags);
@@ -40,6 +45,8 @@ public class FragmentService {
         fragment.setIsMutated(false);
         fragment.setType(Fragment.FragmentType.NORMAL);
         fragment.setIsDisabled(false);
+        fragment.setFaction(faction != null ? faction : Fragment.Faction.NEUTRAL);
+        fragment.setInfluenceScore(0.0);
         return fragmentRepository.save(fragment);
     }
     

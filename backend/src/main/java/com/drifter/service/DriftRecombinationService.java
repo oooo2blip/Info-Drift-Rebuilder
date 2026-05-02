@@ -4,6 +4,7 @@ import com.drifter.entity.EvolutionLog;
 import com.drifter.entity.EvolutionRelation;
 import com.drifter.entity.Fragment;
 import com.drifter.entity.Fragment.FragmentType;
+import com.drifter.entity.Fragment.Faction;
 import com.drifter.repository.EvolutionLogRepository;
 import com.drifter.repository.EvolutionRelationRepository;
 import lombok.RequiredArgsConstructor;
@@ -33,10 +34,27 @@ public class DriftRecombinationService {
     private static final double MUTATION_PROBABILITY = 0.10;
     private static final int NOISE_INJECTION_INTERVAL = 5;
     private static final double ELIMINATION_PERCENTAGE = 0.10;
+    
+    private static final double FACTION_PREFERENCE_BOOST = 1.5;
+    private static final double CONFLICT_PROBABILITY = 0.50;
+    private static final double ASSIMILATION_THRESHOLD = 0.7;
+    private static final double ASSIMILATION_PROBABILITY = 0.30;
+    
     private static final List<String> RANDOM_WORDS = Arrays.asList(
         "奇妙", "神秘", "未知", "可能", "也许", "或者", "然而", "因此", "于是", "然后",
         "某个", "一种", "一些", "许多", "很少", "经常", "偶尔", "突然", "渐渐", "慢慢",
         "东西", "事物", "情况", "状态", "方式", "方法", "结果", "过程", "目标", "方向"
+    );
+    
+    private static final List<String> OPPOSITE_TEMPLATES = Arrays.asList(
+        "虽然「{A}」，但实际上「{B}」",
+        "「{A}」的对立面是「{B}」",
+        "不同于「{A}」，「{B}」才是真相",
+        "「{A}」或许正确，但「{B}」提供了另一种视角",
+        "当「{A}」成为主流，「{B}」开始被忽视",
+        "「{A}」与「{B}」形成了鲜明的对比",
+        "表面上是「{A}」，实则是「{B}」",
+        "「{A}」的主张遭到「{B}」的挑战"
     );
     
     private final AtomicBoolean isRunning = new AtomicBoolean(true);
@@ -64,13 +82,51 @@ public class DriftRecombinationService {
         };
     }
     
+    private double getFactionWeightMultiplier(Fragment fragment, Faction targetFaction) {
+        if (targetFaction == Faction.NEUTRAL || fragment.getFaction() == Faction.NEUTRAL) {
+            return 1.0;
+        }
+        if (fragment.getFaction() == targetFaction) {
+            return FACTION_PREFERENCE_BOOST;
+        }
+        return 1.0;
+    }
+    
+    private Faction selectDominantFaction(List<Fragment> fragments) {
+        long countA = fragments.stream().filter(f -> f.getFaction() == Faction.A).count();
+        long countB = fragments.stream().filter(f -> f.getFaction() == Faction.B).count();
+        long countNeutral = fragments.stream().filter(f -> f.getFaction() == Faction.NEUTRAL).count();
+        
+        if (countA == 0 && countB == 0) {
+            return Faction.NEUTRAL;
+        }
+        
+        if (countA > countB) {
+            return Faction.A;
+        } else if (countB > countA) {
+            return Faction.B;
+        } else {
+            return random.nextBoolean() ? Faction.A : Faction.B;
+        }
+    }
+    
     public Fragment selectFragmentByWeight(List<Fragment> fragments) {
+        return selectFragmentByWeight(fragments, Faction.NEUTRAL);
+    }
+    
+    public Fragment selectFragmentByWeight(List<Fragment> fragments, Faction preferredFaction) {
         if (fragments.isEmpty()) {
             return null;
         }
         
+        Faction dominantFaction = (preferredFaction == Faction.NEUTRAL) 
+            ? selectDominantFaction(fragments) 
+            : preferredFaction;
+        
         double totalWeight = fragments.stream()
-                .mapToDouble(f -> f.getWeight() * getTypeWeightMultiplier(f.getType()))
+                .mapToDouble(f -> f.getWeight() 
+                    * getTypeWeightMultiplier(f.getType())
+                    * getFactionWeightMultiplier(f, dominantFaction))
                 .sum();
         
         if (totalWeight <= 0) {
@@ -81,7 +137,9 @@ public class DriftRecombinationService {
         double currentSum = 0;
         
         for (Fragment fragment : fragments) {
-            currentSum += fragment.getWeight() * getTypeWeightMultiplier(fragment.getType());
+            currentSum += fragment.getWeight() 
+                * getTypeWeightMultiplier(fragment.getType())
+                * getFactionWeightMultiplier(fragment, dominantFaction);
             if (currentSum >= randomValue) {
                 return fragment;
             }
@@ -282,6 +340,8 @@ public class DriftRecombinationService {
         noiseFragment.setType(FragmentType.NOISE);
         noiseFragment.setSurvivalScore(10.0);
         noiseFragment.setGeneration(1);
+        noiseFragment.setFaction(Faction.NEUTRAL);
+        noiseFragment.setInfluenceScore(0.0);
         
         return fragmentService.saveFragment(noiseFragment);
     }
@@ -306,16 +366,119 @@ public class DriftRecombinationService {
             
             if (random.nextDouble() < 0.3) {
                 fragmentService.deleteFragment(fragment.getId());
-                log.info("Eliminated fragment #{} (survivalScore: {})", 
-                        fragment.getId(), fragment.getSurvivalScore());
+                log.info("Eliminated fragment #{} (survivalScore: {}, faction: {})", 
+                        fragment.getId(), fragment.getSurvivalScore(), fragment.getFaction());
             } else {
                 fragment.setSurvivalScore(Math.max(0, fragment.getSurvivalScore() - 10));
                 fragment.setWeight(Math.max(0.1, fragment.getWeight() * 0.8));
                 fragmentService.saveFragment(fragment);
-                log.info("Weakened fragment #{} (survivalScore: {}, weight: {})", 
-                        fragment.getId(), fragment.getSurvivalScore(), fragment.getWeight());
+                log.info("Weakened fragment #{} (survivalScore: {}, weight: {}, faction: {})", 
+                        fragment.getId(), fragment.getSurvivalScore(), fragment.getWeight(), fragment.getFaction());
             }
         }
+    }
+    
+    private Faction determineChildFaction(Faction factionA, Faction factionB) {
+        if (factionA == factionB) {
+            return factionA;
+        }
+        
+        if (factionA == Faction.NEUTRAL) {
+            return factionB;
+        }
+        if (factionB == Faction.NEUTRAL) {
+            return factionA;
+        }
+        
+        if (random.nextBoolean()) {
+            return random.nextBoolean() ? Faction.A : Faction.B;
+        } else {
+            return Faction.NEUTRAL;
+        }
+    }
+    
+    private boolean isFactionConflict(Faction factionA, Faction factionB) {
+        return (factionA == Faction.A && factionB == Faction.B) 
+            || (factionA == Faction.B && factionB == Faction.A);
+    }
+    
+    private String generateConflictContent(String a, String b) {
+        String template = OPPOSITE_TEMPLATES.get(random.nextInt(OPPOSITE_TEMPLATES.size()));
+        return template.replace("{A}", a).replace("{B}", b);
+    }
+    
+    private double calculateWeightWithConflict(double baseWeight, boolean isConflict) {
+        if (!isConflict) {
+            return baseWeight;
+        }
+        
+        double fluctuation = (random.nextDouble() - 0.5) * 0.6;
+        return Math.max(0.1, baseWeight * (1 + fluctuation));
+    }
+    
+    private double calculateContentWeightMultiplier(Faction factionA, Faction factionB, Faction childFaction) {
+        if (factionA == factionB && factionA != Faction.NEUTRAL) {
+            return 1.2;
+        }
+        
+        if (childFaction == Faction.NEUTRAL) {
+            return 1.0;
+        }
+        
+        return 1.0;
+    }
+    
+    @Transactional
+    public void performAssimilation(List<Fragment> allFragments) {
+        List<Fragment> highInfluenceFragments = allFragments.stream()
+            .filter(f -> f.getInfluenceScore() >= ASSIMILATION_THRESHOLD)
+            .filter(f -> f.getFaction() != Faction.NEUTRAL)
+            .sorted(Comparator.comparingDouble(Fragment::getInfluenceScore).reversed())
+            .limit(3)
+            .collect(Collectors.toList());
+        
+        for (Fragment influencer : highInfluenceFragments) {
+            Faction influencerFaction = influencer.getFaction();
+            double influencePower = influencer.getInfluenceScore() * ASSIMILATION_PROBABILITY;
+            
+            List<Fragment> potentialTargets = allFragments.stream()
+                .filter(f -> !f.getId().equals(influencer.getId()))
+                .filter(f -> f.getFaction() != influencerFaction)
+                .filter(f -> f.getType() != FragmentType.CORE)
+                .collect(Collectors.toList());
+            
+            for (Fragment target : potentialTargets) {
+                if (random.nextDouble() < influencePower) {
+                    Faction originalFaction = target.getFaction();
+                    target.setFaction(influencerFaction);
+                    target.setInfluenceScore(Math.min(1.0, target.getInfluenceScore() + 0.1));
+                    fragmentService.saveFragment(target);
+                    log.info("Assimilation: Fragment #{} ({}) was assimilated by Fragment #{} into faction {}",
+                        target.getId(), originalFaction, influencer.getId(), influencerFaction);
+                }
+            }
+        }
+    }
+    
+    private void updateInfluenceScores(Fragment a, Fragment b, Fragment child, boolean isConflict) {
+        double influenceChangeA = 0.05;
+        double influenceChangeB = 0.05;
+        double influenceChangeChild = 0.1;
+        
+        if (isConflict) {
+            influenceChangeA *= 1.5;
+            influenceChangeB *= 1.5;
+            influenceChangeChild *= 1.5;
+        }
+        
+        if (a.getFaction() == child.getFaction() && a.getFaction() != Faction.NEUTRAL) {
+            a.setInfluenceScore(Math.min(1.0, a.getInfluenceScore() + influenceChangeA));
+        }
+        if (b.getFaction() == child.getFaction() && b.getFaction() != Faction.NEUTRAL) {
+            b.setInfluenceScore(Math.min(1.0, b.getInfluenceScore() + influenceChangeB));
+        }
+        
+        child.setInfluenceScore(influenceChangeChild);
     }
     
     @Transactional
@@ -327,20 +490,45 @@ public class DriftRecombinationService {
             return null;
         }
         
-        Fragment a = selectFragmentByWeight(activeFragments);
+        Faction dominantFaction = selectDominantFaction(activeFragments);
+        
+        Fragment a = selectFragmentByWeight(activeFragments, dominantFaction);
         Fragment b;
         
-        do {
-            b = selectFragmentByWeight(activeFragments);
-        } while (a.getId().equals(b.getId()) && activeFragments.size() > 1);
+        List<Fragment> sameFactionCandidates = activeFragments.stream()
+            .filter(f -> !f.getId().equals(a.getId()))
+            .filter(f -> f.getFaction() == a.getFaction() || f.getFaction() == Faction.NEUTRAL)
+            .collect(Collectors.toList());
+        
+        if (!sameFactionCandidates.isEmpty() && random.nextDouble() < 0.7) {
+            b = selectFragmentByWeight(sameFactionCandidates, a.getFaction());
+        } else {
+            do {
+                b = selectFragmentByWeight(activeFragments, dominantFaction);
+            } while (a.getId().equals(b.getId()) && activeFragments.size() > 1);
+        }
         
         if (a.getId().equals(b.getId())) {
             log.warn("Could not find two different fragments");
             return null;
         }
         
-        String combinationType = random.nextBoolean() ? "SIMPLE_CONCAT" : "TEMPLATE";
-        String newContent = generateNewContent(a.getContent(), b.getContent(), combinationType);
+        boolean isConflict = isFactionConflict(a.getFaction(), b.getFaction());
+        boolean generateConflictFragment = isConflict && random.nextDouble() < CONFLICT_PROBABILITY;
+        
+        String combinationType = generateConflictFragment ? "CONFLICT" : 
+            (random.nextBoolean() ? "SIMPLE_CONCAT" : "TEMPLATE");
+        
+        String newContent;
+        if (generateConflictFragment) {
+            newContent = generateConflictContent(a.getContent(), b.getContent());
+            log.info("Conflict fragment generated between faction {} and {}", a.getFaction(), b.getFaction());
+        } else {
+            newContent = generateNewContent(a.getContent(), b.getContent(), combinationType);
+        }
+        
+        double contentWeightMultiplier = calculateContentWeightMultiplier(
+            a.getFaction(), b.getFaction(), determineChildFaction(a.getFaction(), b.getFaction()));
         
         boolean isMutated = random.nextDouble() < MUTATION_PROBABILITY;
         FragmentType newType = FragmentType.NORMAL;
@@ -351,10 +539,14 @@ public class DriftRecombinationService {
             log.info("Mutation applied to new fragment");
         }
         
-        double newWeight = (a.getWeight() + b.getWeight()) / 2;
+        double baseWeight = (a.getWeight() + b.getWeight()) / 2 * contentWeightMultiplier;
+        double newWeight = calculateWeightWithConflict(baseWeight, generateConflictFragment);
+        
         if (isMutated) {
             newWeight *= 0.8;
         }
+        
+        Faction newFaction = determineChildFaction(a.getFaction(), b.getFaction());
         
         String newTags = mergeTags(a.getTags(), b.getTags());
         int newGeneration = Math.max(a.getGeneration(), b.getGeneration()) + 1;
@@ -369,7 +561,13 @@ public class DriftRecombinationService {
         newFragment.setIsMutated(isMutated);
         newFragment.setType(newType);
         newFragment.setSurvivalScore(newSurvivalScore);
+        newFragment.setFaction(newFaction);
+        
+        updateInfluenceScores(a, b, newFragment, generateConflictFragment);
+        
         newFragment = fragmentService.saveFragment(newFragment);
+        a = fragmentService.saveFragment(a);
+        b = fragmentService.saveFragment(b);
         
         EvolutionRelation relation = new EvolutionRelation();
         relation.setParentAId(a.getId());
@@ -404,6 +602,8 @@ public class DriftRecombinationService {
             log.info("Noise fragment injected: #{}", noiseFragment.getId());
         }
         
+        performAssimilation(fragmentService.getAllFragments());
+        
         performElimination();
         
         RecombinationResult result = new RecombinationResult();
@@ -413,6 +613,7 @@ public class DriftRecombinationService {
         result.setCombinationType(combinationType);
         result.setIsMutated(isMutated);
         result.setNoiseFragment(noiseFragment);
+        result.setIsConflict(generateConflictFragment);
         
         synchronized (recentResults) {
             recentResults.add(0, result);
@@ -421,8 +622,9 @@ public class DriftRecombinationService {
             }
         }
         
-        log.info("Recombined: [{}] + [{}] -> [{}] (type: {}, mutated: {}, gen: {})", 
-                a.getContent(), b.getContent(), newContent, combinationType, isMutated, newGeneration);
+        log.info("Recombined: [{} ({})] + [{} ({})] -> [{} ({})] (type: {}, mutated: {}, gen: {}, conflict: {})", 
+                a.getContent(), a.getFaction(), b.getContent(), b.getFaction(), 
+                newContent, newFaction, combinationType, isMutated, newGeneration, generateConflictFragment);
         
         return result;
     }
@@ -468,5 +670,6 @@ public class DriftRecombinationService {
         private String combinationType;
         private Boolean isMutated;
         private Fragment noiseFragment;
+        private Boolean isConflict;
     }
 }

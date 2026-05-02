@@ -34,7 +34,19 @@ public class FragmentController {
         String tags = (String) request.get("tags");
         Double weight = request.get("weight") != null ? 
                 ((Number) request.get("weight")).doubleValue() : 1.0;
-        return fragmentService.createFragment(content, tags, weight);
+        Fragment.Faction faction = parseFaction((String) request.get("faction"));
+        return fragmentService.createFragment(content, tags, weight, faction);
+    }
+    
+    private Fragment.Faction parseFaction(String factionStr) {
+        if (factionStr == null) {
+            return Fragment.Faction.NEUTRAL;
+        }
+        try {
+            return Fragment.Faction.valueOf(factionStr.toUpperCase());
+        } catch (IllegalArgumentException e) {
+            return Fragment.Faction.NEUTRAL;
+        }
     }
     
     @DeleteMapping("/{id}")

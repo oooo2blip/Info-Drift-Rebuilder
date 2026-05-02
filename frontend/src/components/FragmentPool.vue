@@ -2,7 +2,20 @@
   <div class="fragment-pool">
     <div class="panel-header">
       <h2>碎片池</h2>
-      <span class="count">{{ filteredFragments.length }} 个碎片</span>
+      <div class="header-right">
+        <span class="count">{{ filteredFragments.length }} 个碎片</span>
+        <div class="faction-stats" v-if="fragments.length > 0">
+          <span class="stat-badge faction-a" :title="`A阵营: ${factionStats.A}`">
+            A: {{ factionStats.A }}
+          </span>
+          <span class="stat-badge faction-b" :title="`B阵营: ${factionStats.B}`">
+            B: {{ factionStats.B }}
+          </span>
+          <span class="stat-badge faction-neutral" :title="`中立: ${factionStats.NEUTRAL}`">
+            N: {{ factionStats.NEUTRAL }}
+          </span>
+        </div>
+      </div>
     </div>
     
     <div class="filter-section card">
@@ -19,6 +32,15 @@
           </select>
         </div>
         <div class="filter-group">
+          <label>阵营筛选</label>
+          <select v-model="filterFaction" class="filter-select">
+            <option value="ALL">全部阵营</option>
+            <option value="A">A阵营</option>
+            <option value="B">B阵营</option>
+            <option value="NEUTRAL">中立</option>
+          </select>
+        </div>
+        <div class="filter-group">
           <label>代数筛选</label>
           <select v-model="filterGeneration" class="filter-select">
             <option value="ALL">全部代数</option>
@@ -28,6 +50,8 @@
             <option value="4+">第4代及以上</option>
           </select>
         </div>
+      </div>
+      <div class="filter-row" style="margin-top: 8px;">
         <div class="filter-group">
           <label>突变状态</label>
           <select v-model="filterMutated" class="filter-select">
@@ -70,6 +94,16 @@
           />
         </div>
       </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>初始阵营</label>
+          <select v-model="newFragment.faction" class="form-select" :disabled="isCreating">
+            <option value="NEUTRAL">中立</option>
+            <option value="A">A阵营</option>
+            <option value="B">B阵营</option>
+          </select>
+        </div>
+      </div>
       <button 
         class="btn-primary" 
         @click="handleCreate" 
@@ -90,6 +124,7 @@
         class="fragment-item card"
         :class="[
           `type-${fragment.type?.toLowerCase() || 'normal'}`,
+          `faction-${fragment.faction?.toLowerCase() || 'neutral'}`,
           { disabled: fragment.isDisabled, loading: isFragmentLoading(fragment.id), mutated: fragment.isMutated }
         ]"
       >
@@ -98,6 +133,9 @@
             <span class="fragment-id">#{{ fragment.id }}</span>
             <span class="type-badge" :class="fragment.type?.toLowerCase() || 'normal'">
               {{ getTypeLabel(fragment.type) }}
+            </span>
+            <span class="faction-badge" :class="fragment.faction?.toLowerCase() || 'neutral'">
+              {{ getFactionLabel(fragment.faction) }}
             </span>
             <span v-if="fragment.isMutated" class="mutated-badge">
               已突变
@@ -112,6 +150,9 @@
           <span class="weight-badge">权重: {{ fragment.weight?.toFixed(1) || '1.0' }}</span>
           <span class="score-badge">活跃: {{ fragment.activeScore || 0 }}</span>
           <span class="survival-badge">生存: {{ fragment.survivalScore?.toFixed(1) || '50.0' }}</span>
+          <span class="influence-badge" :class="getInfluenceClass(fragment.influenceScore)">
+            影响: {{ (fragment.influenceScore || 0).toFixed(2) }}
+          </span>
         </div>
         
         <p class="fragment-content">{{ fragment.content }}</p>
@@ -203,13 +244,15 @@ const props = defineProps({
 const emit = defineEmits(['create', 'delete', 'increase-weight', 'decrease-weight', 'toggle-disable'])
 
 const filterType = ref('ALL')
+const filterFaction = ref('ALL')
 const filterGeneration = ref('ALL')
 const filterMutated = ref('ALL')
 
 const newFragment = reactive({
   content: '',
   tags: '',
-  weight: 1.0
+  weight: 1.0,
+  faction: 'NEUTRAL'
 })
 
 const canCreate = computed(() => {
@@ -218,10 +261,30 @@ const canCreate = computed(() => {
   return true
 })
 
+const factionStats = computed(() => {
+  const stats = { A: 0, B: 0, NEUTRAL: 0 }
+  props.fragments.forEach(f => {
+    const faction = f.faction || 'NEUTRAL'
+    if (stats[faction] !== undefined) {
+      stats[faction]++
+    } else {
+      stats.NEUTRAL++
+    }
+  })
+  return stats
+})
+
 const filteredFragments = computed(() => {
   return props.fragments.filter(fragment => {
     if (filterType.value !== 'ALL' && fragment.type !== filterType.value) {
       return false
+    }
+    
+    if (filterFaction.value !== 'ALL') {
+      const fragmentFaction = fragment.faction || 'NEUTRAL'
+      if (fragmentFaction !== filterFaction.value) {
+        return false
+      }
     }
     
     if (filterGeneration.value !== 'ALL') {
@@ -253,6 +316,22 @@ const getTypeLabel = (type) => {
   return labels[type] || '普通'
 }
 
+const getFactionLabel = (faction) => {
+  const labels = {
+    'A': 'A阵营',
+    'B': 'B阵营',
+    'NEUTRAL': '中立'
+  }
+  return labels[faction] || '中立'
+}
+
+const getInfluenceClass = (influence) => {
+  const score = influence || 0
+  if (score >= 0.7) return 'high'
+  if (score >= 0.3) return 'medium'
+  return 'low'
+}
+
 const isFragmentLoading = (id) => {
   return (
     props.loadingIds.deleting?.has(id) ||
@@ -268,12 +347,14 @@ const handleCreate = () => {
   emit('create', {
     content: newFragment.content.trim(),
     tags: newFragment.tags.trim(),
-    weight: newFragment.weight
+    weight: newFragment.weight,
+    faction: newFragment.faction
   })
   
   newFragment.content = ''
   newFragment.tags = ''
   newFragment.weight = 1.0
+  newFragment.faction = 'NEUTRAL'
 }
 
 const confirmDelete = (fragment) => {
@@ -305,9 +386,42 @@ const confirmDelete = (fragment) => {
   color: var(--text-primary);
 }
 
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .count {
   font-size: 13px;
   color: var(--text-secondary);
+}
+
+.faction-stats {
+  display: flex;
+  gap: 4px;
+}
+
+.stat-badge {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+.stat-badge.faction-a {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.stat-badge.faction-b {
+  background: #fce7f3;
+  color: #db2777;
+}
+
+.stat-badge.faction-neutral {
+  background: #f1f5f9;
+  color: #64748b;
 }
 
 .filter-section {
@@ -340,7 +454,7 @@ const confirmDelete = (fragment) => {
   color: var(--text-secondary);
 }
 
-.filter-select {
+.filter-select, .form-select {
   padding: 6px 10px;
   border: 1px solid var(--border-color);
   border-radius: 6px;
@@ -350,7 +464,7 @@ const confirmDelete = (fragment) => {
   cursor: pointer;
 }
 
-.filter-select:focus {
+.filter-select:focus, .form-select:focus {
   outline: none;
   border-color: var(--primary-color);
 }
@@ -380,7 +494,8 @@ const confirmDelete = (fragment) => {
 }
 
 .form-group input:disabled,
-.form-group textarea:disabled {
+.form-group textarea:disabled,
+.form-select:disabled {
   background-color: #f1f5f9;
   cursor: not-allowed;
 }
@@ -425,6 +540,18 @@ const confirmDelete = (fragment) => {
   background: linear-gradient(to right, rgba(139, 92, 246, 0.05), transparent);
 }
 
+.fragment-item.faction-a {
+  border-top: 2px solid #3b82f6;
+}
+
+.fragment-item.faction-b {
+  border-top: 2px solid #ec4899;
+}
+
+.fragment-item.faction-neutral {
+  border-top: 2px solid #94a3b8;
+}
+
 .fragment-item.disabled {
   opacity: 0.5;
   background: #f1f5f9;
@@ -460,7 +587,7 @@ const confirmDelete = (fragment) => {
   color: var(--primary-color);
 }
 
-.type-badge {
+.type-badge, .faction-badge {
   font-size: 10px;
   padding: 2px 6px;
   border-radius: 4px;
@@ -485,6 +612,21 @@ const confirmDelete = (fragment) => {
 .type-badge.core {
   background: #ede9fe;
   color: #7c3aed;
+}
+
+.faction-badge.a {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.faction-badge.b {
+  background: #fce7f3;
+  color: #db2777;
+}
+
+.faction-badge.neutral {
+  background: #f1f5f9;
+  color: #64748b;
 }
 
 .mutated-badge {
@@ -513,7 +655,7 @@ const confirmDelete = (fragment) => {
   flex-wrap: wrap;
 }
 
-.weight-badge, .score-badge, .survival-badge {
+.weight-badge, .score-badge, .survival-badge, .influence-badge {
   font-size: 11px;
   padding: 2px 6px;
   border-radius: 4px;
@@ -533,6 +675,26 @@ const confirmDelete = (fragment) => {
 .survival-badge {
   background: #d1fae5;
   color: #065f46;
+}
+
+.influence-badge {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.influence-badge.high {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.influence-badge.medium {
+  background: #fef9c3;
+  color: #a16207;
+}
+
+.influence-badge.low {
+  background: #f1f5f9;
+  color: #64748b;
 }
 
 .fragment-content {
