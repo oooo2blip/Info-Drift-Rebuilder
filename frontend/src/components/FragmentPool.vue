@@ -2,7 +2,41 @@
   <div class="fragment-pool">
     <div class="panel-header">
       <h2>碎片池</h2>
-      <span class="count">{{ fragments.length }} 个碎片</span>
+      <span class="count">{{ filteredFragments.length }} 个碎片</span>
+    </div>
+    
+    <div class="filter-section card">
+      <h3>筛选</h3>
+      <div class="filter-row">
+        <div class="filter-group">
+          <label>类型筛选</label>
+          <select v-model="filterType" class="filter-select">
+            <option value="ALL">全部类型</option>
+            <option value="NORMAL">普通</option>
+            <option value="MUTATED">突变</option>
+            <option value="NOISE">噪声</option>
+            <option value="CORE">核心</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label>代数筛选</label>
+          <select v-model="filterGeneration" class="filter-select">
+            <option value="ALL">全部代数</option>
+            <option value="1">第1代</option>
+            <option value="2">第2代</option>
+            <option value="3">第3代</option>
+            <option value="4+">第4代及以上</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label>突变状态</label>
+          <select v-model="filterMutated" class="filter-select">
+            <option value="ALL">全部</option>
+            <option value="true">已突变</option>
+            <option value="false">未突变</option>
+          </select>
+        </div>
+      </div>
     </div>
     
     <div class="create-form card">
@@ -51,17 +85,33 @@
     
     <div class="fragment-list scrollbar-thin">
       <div 
-        v-for="fragment in fragments" 
+        v-for="fragment in filteredFragments" 
         :key="fragment.id" 
         class="fragment-item card"
-        :class="{ disabled: fragment.isDisabled, loading: isFragmentLoading(fragment.id) }"
+        :class="[
+          `type-${fragment.type?.toLowerCase() || 'normal'}`,
+          { disabled: fragment.isDisabled, loading: isFragmentLoading(fragment.id), mutated: fragment.isMutated }
+        ]"
       >
         <div class="fragment-header">
-          <span class="fragment-id">#{{ fragment.id }}</span>
-          <div class="fragment-meta">
-            <span class="weight-badge">权重: {{ fragment.weight.toFixed(1) }}</span>
-            <span class="score-badge">活跃: {{ fragment.activeScore }}</span>
+          <div class="header-left">
+            <span class="fragment-id">#{{ fragment.id }}</span>
+            <span class="type-badge" :class="fragment.type?.toLowerCase() || 'normal'">
+              {{ getTypeLabel(fragment.type) }}
+            </span>
+            <span v-if="fragment.isMutated" class="mutated-badge">
+              已突变
+            </span>
+            <span class="generation-badge">
+              第{{ fragment.generation || 1 }}代
+            </span>
           </div>
+        </div>
+        
+        <div class="fragment-meta-row">
+          <span class="weight-badge">权重: {{ fragment.weight?.toFixed(1) || '1.0' }}</span>
+          <span class="score-badge">活跃: {{ fragment.activeScore || 0 }}</span>
+          <span class="survival-badge">生存: {{ fragment.survivalScore?.toFixed(1) || '50.0' }}</span>
         </div>
         
         <p class="fragment-content">{{ fragment.content }}</p>
@@ -120,8 +170,8 @@
         </div>
       </div>
       
-      <div v-if="fragments.length === 0" class="empty-state">
-        <p>暂无碎片，创建一个开始吧！</p>
+      <div v-if="filteredFragments.length === 0" class="empty-state">
+        <p>{{ fragments.length === 0 ? '暂无碎片，创建一个开始吧！' : '没有符合筛选条件的碎片' }}</p>
       </div>
     </div>
   </div>
@@ -152,6 +202,10 @@ const props = defineProps({
 
 const emit = defineEmits(['create', 'delete', 'increase-weight', 'decrease-weight', 'toggle-disable'])
 
+const filterType = ref('ALL')
+const filterGeneration = ref('ALL')
+const filterMutated = ref('ALL')
+
 const newFragment = reactive({
   content: '',
   tags: '',
@@ -163,6 +217,41 @@ const canCreate = computed(() => {
   if (!newFragment.content || !newFragment.content.trim()) return false
   return true
 })
+
+const filteredFragments = computed(() => {
+  return props.fragments.filter(fragment => {
+    if (filterType.value !== 'ALL' && fragment.type !== filterType.value) {
+      return false
+    }
+    
+    if (filterGeneration.value !== 'ALL') {
+      const gen = fragment.generation || 1
+      if (filterGeneration.value === '4+') {
+        if (gen < 4) return false
+      } else {
+        if (gen !== parseInt(filterGeneration.value)) return false
+      }
+    }
+    
+    if (filterMutated.value !== 'ALL') {
+      const isMutated = fragment.isMutated === true
+      const filterBool = filterMutated.value === 'true'
+      if (isMutated !== filterBool) return false
+    }
+    
+    return true
+  })
+})
+
+const getTypeLabel = (type) => {
+  const labels = {
+    'NORMAL': '普通',
+    'MUTATED': '突变',
+    'NOISE': '噪声',
+    'CORE': '核心'
+  }
+  return labels[type] || '普通'
+}
 
 const isFragmentLoading = (id) => {
   return (
@@ -221,6 +310,51 @@ const confirmDelete = (fragment) => {
   color: var(--text-secondary);
 }
 
+.filter-section {
+  margin: 12px 12px 0;
+  padding: 12px 16px;
+}
+
+.filter-section h3 {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+  color: var(--text-primary);
+}
+
+.filter-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.filter-group label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.filter-select {
+  padding: 6px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: white;
+  cursor: pointer;
+}
+
+.filter-select:focus {
+  outline: none;
+  border-color: var(--primary-color);
+}
+
 .create-form {
   margin: 12px;
   padding: 16px;
@@ -269,6 +403,26 @@ const confirmDelete = (fragment) => {
 .fragment-item {
   padding: 12px;
   transition: all 0.2s;
+  border-left: 4px solid #e2e8f0;
+}
+
+.fragment-item.type-normal {
+  border-left-color: #94a3b8;
+}
+
+.fragment-item.type-mutated {
+  border-left-color: #f59e0b;
+  background: linear-gradient(to right, rgba(245, 158, 11, 0.05), transparent);
+}
+
+.fragment-item.type-noise {
+  border-left-color: #ef4444;
+  background: linear-gradient(to right, rgba(239, 68, 68, 0.05), transparent);
+}
+
+.fragment-item.type-core {
+  border-left-color: #8b5cf6;
+  background: linear-gradient(to right, rgba(139, 92, 246, 0.05), transparent);
 }
 
 .fragment-item.disabled {
@@ -287,8 +441,17 @@ const confirmDelete = (fragment) => {
 .fragment-header {
   display: flex;
   justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.header-left {
+  display: flex;
   align-items: center;
-  margin-bottom: 8px;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .fragment-id {
@@ -297,12 +460,60 @@ const confirmDelete = (fragment) => {
   color: var(--primary-color);
 }
 
-.fragment-meta {
-  display: flex;
-  gap: 8px;
+.type-badge {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 600;
 }
 
-.weight-badge, .score-badge {
+.type-badge.normal {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.type-badge.mutated {
+  background: #fef3c7;
+  color: #d97706;
+}
+
+.type-badge.noise {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.type-badge.core {
+  background: #ede9fe;
+  color: #7c3aed;
+}
+
+.mutated-badge {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+  background: #fef3c7;
+  color: #d97706;
+  animation: pulse 2s infinite;
+}
+
+.generation-badge {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+  background: #dbeafe;
+  color: #2563eb;
+}
+
+.fragment-meta-row {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.weight-badge, .score-badge, .survival-badge {
   font-size: 11px;
   padding: 2px 6px;
   border-radius: 4px;
@@ -319,6 +530,11 @@ const confirmDelete = (fragment) => {
   color: #92400e;
 }
 
+.survival-badge {
+  background: #d1fae5;
+  color: #065f46;
+}
+
 .fragment-content {
   font-size: 14px;
   color: var(--text-primary);
@@ -329,6 +545,17 @@ const confirmDelete = (fragment) => {
 
 .fragment-tags {
   margin-bottom: 12px;
+}
+
+.tag {
+  display: inline-block;
+  font-size: 11px;
+  padding: 2px 8px;
+  margin-right: 4px;
+  margin-bottom: 4px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  color: #64748b;
 }
 
 .fragment-actions {
@@ -374,6 +601,11 @@ const confirmDelete = (fragment) => {
   to {
     transform: rotate(360deg);
   }
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
 }
 
 .empty-state {
