@@ -3,6 +3,7 @@ package com.drifter.service;
 import com.drifter.entity.EvolutionLog;
 import com.drifter.entity.EvolutionRelation;
 import com.drifter.entity.Fragment;
+import com.drifter.entity.Fragment.FragmentType;
 import com.drifter.repository.EvolutionLogRepository;
 import com.drifter.repository.EvolutionRelationRepository;
 import lombok.RequiredArgsConstructor;
@@ -11,9 +12,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -25,8 +30,18 @@ public class DriftRecombinationService {
     private final EvolutionLogRepository logRepository;
     private final Random random = new Random();
     
+    private static final double MUTATION_PROBABILITY = 0.10;
+    private static final int NOISE_INJECTION_INTERVAL = 5;
+    private static final double ELIMINATION_PERCENTAGE = 0.10;
+    private static final List<String> RANDOM_WORDS = Arrays.asList(
+        "奇妙", "神秘", "未知", "可能", "也许", "或者", "然而", "因此", "于是", "然后",
+        "某个", "一种", "一些", "许多", "很少", "经常", "偶尔", "突然", "渐渐", "慢慢",
+        "东西", "事物", "情况", "状态", "方式", "方法", "结果", "过程", "目标", "方向"
+    );
+    
     private final AtomicBoolean isRunning = new AtomicBoolean(true);
     private final List<RecombinationResult> recentResults = new ArrayList<>();
+    private final AtomicInteger recombinationCount = new AtomicInteger(0);
     
     public boolean isRunning() {
         return isRunning.get();
@@ -40,13 +55,22 @@ public class DriftRecombinationService {
         return new ArrayList<>(recentResults);
     }
     
+    private double getTypeWeightMultiplier(FragmentType type) {
+        return switch (type) {
+            case CORE -> 2.0;
+            case NORMAL -> 1.0;
+            case MUTATED -> 0.7;
+            case NOISE -> 0.3;
+        };
+    }
+    
     public Fragment selectFragmentByWeight(List<Fragment> fragments) {
         if (fragments.isEmpty()) {
             return null;
         }
         
         double totalWeight = fragments.stream()
-                .mapToDouble(Fragment::getWeight)
+                .mapToDouble(f -> f.getWeight() * getTypeWeightMultiplier(f.getType()))
                 .sum();
         
         if (totalWeight <= 0) {
@@ -57,13 +81,166 @@ public class DriftRecombinationService {
         double currentSum = 0;
         
         for (Fragment fragment : fragments) {
-            currentSum += fragment.getWeight();
+            currentSum += fragment.getWeight() * getTypeWeightMultiplier(fragment.getType());
             if (currentSum >= randomValue) {
                 return fragment;
             }
         }
         
         return fragments.get(fragments.size() - 1);
+    }
+    
+    private String applyMutation(String content) {
+        List<String> words = splitIntoWords(content);
+        if (words.size() < 2) {
+            return content;
+        }
+        
+        int mutationType = random.nextInt(3);
+        
+        return switch (mutationType) {
+            case 0 -> deleteRandomWord(words);
+            case 1 -> rearrangeWords(words);
+            case 2 -> insertRandomWord(words);
+            default -> content;
+        };
+    }
+    
+    private List<String> splitIntoWords(String content) {
+        List<String> words = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        
+        for (char c : content.toCharArray()) {
+            if (Character.isWhitespace(c) || isPunctuation(c)) {
+                if (current.length() > 0) {
+                    words.add(current.toString());
+                    current = new StringBuilder();
+                }
+                words.add(String.valueOf(c));
+            } else {
+                current.append(c);
+            }
+        }
+        
+        if (current.length() > 0) {
+            words.add(current.toString());
+        }
+        
+        return words;
+    }
+    
+    private boolean isPunctuation(char c) {
+        return "，。、；：""''（）【】《》！？、,.!?;:'\"()[]{}".indexOf(c) != -1;
+    }
+    
+    private String deleteRandomWord(List<String> words) {
+        List<String> meaningfulWords = words.stream()
+                .filter(w -> !w.trim().isEmpty() && !isPunctuation(w.charAt(0)))
+                .collect(Collectors.toList());
+        
+        if (meaningfulWords.size() <= 1) {
+            return String.join("", words);
+        }
+        
+        String wordToRemove = meaningfulWords.get(random.nextInt(meaningfulWords.size()));
+        List<String> result = new ArrayList<>(words);
+        result.remove(wordToRemove);
+        
+        return String.join("", result);
+    }
+    
+    private String rearrangeWords(List<String> words) {
+        List<String> meaningfulWords = words.stream()
+                .filter(w -> !w.trim().isEmpty() && !isPunctuation(w.charAt(0)))
+                .collect(Collectors.toList());
+        
+        if (meaningfulWords.size() < 3) {
+            return String.join("", words);
+        }
+        
+        int startIdx = random.nextInt(meaningfulWords.size() - 2);
+        int endIdx = startIdx + random.nextInt(2) + 2;
+        if (endIdx > meaningfulWords.size()) endIdx = meaningfulWords.size();
+        
+        List<String> subList = new ArrayList<>(meaningfulWords.subList(startIdx, endIdx));
+        java.util.Collections.shuffle(subList, random);
+        
+        for (int i = startIdx; i < endIdx; i++) {
+            meaningfulWords.set(i, subList.get(i - startIdx));
+        }
+        
+        return String.join(" ", meaningfulWords);
+    }
+    
+    private String insertRandomWord(List<String> words) {
+        String randomWord = RANDOM_WORDS.get(random.nextInt(RANDOM_WORDS.size()));
+        int insertPos = random.nextInt(words.size() + 1);
+        
+        List<String> result = new ArrayList<>(words);
+        if (insertPos > 0 && !isPunctuation(result.get(insertPos - 1).charAt(0))) {
+            result.add(insertPos, " " + randomWord);
+        } else {
+            result.add(insertPos, randomWord);
+        }
+        
+        return String.join("", result);
+    }
+    
+    private Fragment createNoiseFragment() {
+        List<String> noisePatterns = Arrays.asList(
+            "一些无意义的文字组合",
+            "随机生成的噪音内容",
+            "这是一个低质量碎片",
+            "混乱的信息碎片",
+            "无意义的字符串"
+        );
+        
+        String noiseContent = noisePatterns.get(random.nextInt(noisePatterns.size())) 
+                + " #" + random.nextInt(1000);
+        
+        Fragment noiseFragment = fragmentService.createFragment(
+            noiseContent,
+            "噪音",
+            0.3
+        );
+        
+        noiseFragment.setType(FragmentType.NOISE);
+        noiseFragment.setSurvivalScore(10.0);
+        noiseFragment.setGeneration(1);
+        
+        return fragmentService.saveFragment(noiseFragment);
+    }
+    
+    @Transactional
+    public void performElimination() {
+        List<Fragment> allFragments = fragmentService.getAllFragments();
+        
+        if (allFragments.size() < 5) {
+            return;
+        }
+        
+        List<Fragment> sortedBySurvival = allFragments.stream()
+                .filter(f -> f.getType() != FragmentType.CORE)
+                .sorted(Comparator.comparingDouble(Fragment::getSurvivalScore))
+                .collect(Collectors.toList());
+        
+        int eliminateCount = Math.max(1, (int) (sortedBySurvival.size() * ELIMINATION_PERCENTAGE));
+        
+        for (int i = 0; i < eliminateCount && i < sortedBySurvival.size(); i++) {
+            Fragment fragment = sortedBySurvival.get(i);
+            
+            if (random.nextDouble() < 0.3) {
+                fragmentService.deleteFragment(fragment.getId());
+                log.info("Eliminated fragment #{} (survivalScore: {})", 
+                        fragment.getId(), fragment.getSurvivalScore());
+            } else {
+                fragment.setSurvivalScore(Math.max(0, fragment.getSurvivalScore() - 10));
+                fragment.setWeight(Math.max(0.1, fragment.getWeight() * 0.8));
+                fragmentService.saveFragment(fragment);
+                log.info("Weakened fragment #{} (survivalScore: {}, weight: {})", 
+                        fragment.getId(), fragment.getSurvivalScore(), fragment.getWeight());
+            }
+        }
     }
     
     @Transactional
@@ -89,10 +266,35 @@ public class DriftRecombinationService {
         
         String combinationType = random.nextBoolean() ? "SIMPLE_CONCAT" : "TEMPLATE";
         String newContent = generateNewContent(a.getContent(), b.getContent(), combinationType);
+        
+        boolean isMutated = random.nextDouble() < MUTATION_PROBABILITY;
+        FragmentType newType = FragmentType.NORMAL;
+        
+        if (isMutated) {
+            newContent = applyMutation(newContent);
+            newType = FragmentType.MUTATED;
+            log.info("Mutation applied to new fragment");
+        }
+        
         double newWeight = (a.getWeight() + b.getWeight()) / 2;
+        if (isMutated) {
+            newWeight *= 0.8;
+        }
+        
         String newTags = mergeTags(a.getTags(), b.getTags());
+        int newGeneration = Math.max(a.getGeneration(), b.getGeneration()) + 1;
+        
+        double newSurvivalScore = (a.getSurvivalScore() + b.getSurvivalScore()) / 2;
+        if (isMutated) {
+            newSurvivalScore *= 0.9;
+        }
         
         Fragment newFragment = fragmentService.createFragment(newContent, newTags, newWeight);
+        newFragment.setGeneration(newGeneration);
+        newFragment.setIsMutated(isMutated);
+        newFragment.setType(newType);
+        newFragment.setSurvivalScore(newSurvivalScore);
+        newFragment = fragmentService.saveFragment(newFragment);
         
         EvolutionRelation relation = new EvolutionRelation();
         relation.setParentAId(a.getId());
@@ -114,11 +316,28 @@ public class DriftRecombinationService {
         fragmentService.incrementActiveScore(a.getId());
         fragmentService.incrementActiveScore(b.getId());
         
+        a.setSurvivalScore(Math.min(100, a.getSurvivalScore() + 2));
+        b.setSurvivalScore(Math.min(100, b.getSurvivalScore() + 2));
+        fragmentService.saveFragment(a);
+        fragmentService.saveFragment(b);
+        
+        int currentCount = recombinationCount.incrementAndGet();
+        
+        Fragment noiseFragment = null;
+        if (currentCount % NOISE_INJECTION_INTERVAL == 0) {
+            noiseFragment = createNoiseFragment();
+            log.info("Noise fragment injected: #{}", noiseFragment.getId());
+        }
+        
+        performElimination();
+        
         RecombinationResult result = new RecombinationResult();
         result.setFragmentA(a);
         result.setFragmentB(b);
         result.setNewFragment(newFragment);
         result.setCombinationType(combinationType);
+        result.setIsMutated(isMutated);
+        result.setNoiseFragment(noiseFragment);
         
         synchronized (recentResults) {
             recentResults.add(0, result);
@@ -127,8 +346,8 @@ public class DriftRecombinationService {
             }
         }
         
-        log.info("Recombined: [{}] + [{}] -> [{}] (type: {})", 
-                a.getContent(), b.getContent(), newContent, combinationType);
+        log.info("Recombined: [{}] + [{}] -> [{}] (type: {}, mutated: {}, gen: {})", 
+                a.getContent(), b.getContent(), newContent, combinationType, isMutated, newGeneration);
         
         return result;
     }
@@ -172,5 +391,7 @@ public class DriftRecombinationService {
         private Fragment fragmentB;
         private Fragment newFragment;
         private String combinationType;
+        private Boolean isMutated;
+        private Fragment noiseFragment;
     }
 }

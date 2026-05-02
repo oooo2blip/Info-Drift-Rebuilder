@@ -9,6 +9,13 @@ import java.time.LocalDateTime;
 @Table(name = "fragments")
 public class Fragment {
     
+    public enum FragmentType {
+        NORMAL,
+        MUTATED,
+        NOISE,
+        CORE
+    }
+    
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -23,6 +30,19 @@ public class Fragment {
     
     @Column(nullable = false)
     private Integer activeScore = 0;
+    
+    @Column(nullable = false)
+    private Double survivalScore = 50.0;
+    
+    @Column(nullable = false)
+    private Integer generation = 1;
+    
+    @Column(nullable = false)
+    private Boolean isMutated = false;
+    
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private FragmentType type = FragmentType.NORMAL;
     
     @Column(nullable = false)
     private Boolean isDisabled = false;

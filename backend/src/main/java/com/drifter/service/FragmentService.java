@@ -35,7 +35,16 @@ public class FragmentService {
         fragment.setTags(tags);
         fragment.setWeight(weight != null ? weight : 1.0);
         fragment.setActiveScore(0);
+        fragment.setSurvivalScore(50.0);
+        fragment.setGeneration(1);
+        fragment.setIsMutated(false);
+        fragment.setType(Fragment.FragmentType.NORMAL);
         fragment.setIsDisabled(false);
+        return fragmentRepository.save(fragment);
+    }
+    
+    @Transactional
+    public Fragment saveFragment(Fragment fragment) {
         return fragmentRepository.save(fragment);
     }
     
