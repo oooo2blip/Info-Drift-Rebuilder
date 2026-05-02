@@ -62,7 +62,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, onMounted, onUnmounted, watch } from 'vue'
 import { fragmentApi, driftApi, evolutionApi } from './api'
 import FragmentPool from './components/FragmentPool.vue'
 import EvolutionArea from './components/EvolutionArea.vue'
@@ -89,6 +89,17 @@ const loadingIds = reactive({
 let pollTimer = null
 let logTimer = null
 let fragmentTimer = null
+let broadcastChannel = null
+
+const STORAGE_KEYS = {
+  FRAGMENTS: 'drift_fragments',
+  RECENT_RESULTS: 'drift_recent_results',
+  LOGS: 'drift_logs',
+  IS_RUNNING: 'drift_is_running',
+  TIMESTAMP: 'drift_last_update'
+}
+
+const CHANNEL_NAME = 'drift_state_sync'
 
 const showSuccess = (message) => {
   if (toastRef.value) {
@@ -102,10 +113,126 @@ const showError = (message) => {
   }
 }
 
+const saveStateToStorage = (key, data) => {
+  try {
+    const state = {
+      data,
+      timestamp: Date.now()
+    }
+    localStorage.setItem(key, JSON.stringify(state))
+  } catch (e) {
+    console.warn('Failed to save to localStorage:', e)
+  }
+}
+
+const loadStateFromStorage = (key) => {
+  try {
+    const stored = localStorage.getItem(key)
+    if (stored) {
+      const state = JSON.parse(stored)
+      return state
+    }
+  } catch (e) {
+    console.warn('Failed to load from localStorage:', e)
+  }
+  return null
+}
+
+const broadcastState = (type, data) => {
+  if (broadcastChannel) {
+    try {
+      broadcastChannel.postMessage({
+        type,
+        data,
+        timestamp: Date.now(),
+        sender: Date.now() + Math.random()
+      })
+    } catch (e) {
+      console.warn('Failed to broadcast:', e)
+    }
+  }
+}
+
+const syncStateFromStorage = () => {
+  const fragmentsState = loadStateFromStorage(STORAGE_KEYS.FRAGMENTS)
+  const resultsState = loadStateFromStorage(STORAGE_KEYS.RECENT_RESULTS)
+  const logsState = loadStateFromStorage(STORAGE_KEYS.LOGS)
+  const runningState = loadStateFromStorage(STORAGE_KEYS.IS_RUNNING)
+  
+  if (fragmentsState && Array.isArray(fragmentsState.data)) {
+    fragments.value = fragmentsState.data
+  }
+  if (resultsState && Array.isArray(resultsState.data)) {
+    recentResults.value = resultsState.data
+  }
+  if (logsState && Array.isArray(logsState.data)) {
+    evolutionLogs.value = logsState.data
+  }
+  if (runningState && typeof runningState.data === 'boolean') {
+    isRunning.value = runningState.data
+  }
+}
+
+const handleBroadcastMessage = (event) => {
+  const { type, data, timestamp, sender } = event.data
+  
+  switch (type) {
+    case 'fragments_update':
+      fragments.value = data
+      saveStateToStorage(STORAGE_KEYS.FRAGMENTS, data)
+      break
+    case 'results_update':
+      recentResults.value = data
+      saveStateToStorage(STORAGE_KEYS.RECENT_RESULTS, data)
+      break
+    case 'logs_update':
+      evolutionLogs.value = data
+      saveStateToStorage(STORAGE_KEYS.LOGS, data)
+      break
+    case 'status_update':
+      isRunning.value = data
+      saveStateToStorage(STORAGE_KEYS.IS_RUNNING, data)
+      break
+    case 'full_sync':
+      if (data.fragments) {
+        fragments.value = data.fragments
+        saveStateToStorage(STORAGE_KEYS.FRAGMENTS, data.fragments)
+      }
+      if (data.recentResults) {
+        recentResults.value = data.recentResults
+        saveStateToStorage(STORAGE_KEYS.RECENT_RESULTS, data.recentResults)
+      }
+      if (data.evolutionLogs) {
+        evolutionLogs.value = data.evolutionLogs
+        saveStateToStorage(STORAGE_KEYS.LOGS, data.evolutionLogs)
+      }
+      if (typeof data.isRunning === 'boolean') {
+        isRunning.value = data.isRunning
+        saveStateToStorage(STORAGE_KEYS.IS_RUNNING, data.isRunning)
+      }
+      break
+  }
+}
+
+const handleVisibilityChange = () => {
+  if (document.visibilityState === 'visible') {
+    syncStateFromStorage()
+    broadcastState('full_sync', {
+      fragments: fragments.value,
+      recentResults: recentResults.value,
+      evolutionLogs: evolutionLogs.value,
+      isRunning: isRunning.value
+    })
+  }
+}
+
 const loadFragments = async () => {
   try {
     const res = await fragmentApi.getAll()
-    fragments.value = res.data
+    const newFragments = res.data
+    fragments.value = newFragments
+    saveStateToStorage(STORAGE_KEYS.FRAGMENTS, newFragments)
+    broadcastState('fragments_update', newFragments)
   } catch (e) {
     console.error('加载碎片失败:', e)
   }
@@ -114,7 +241,10 @@ const loadFragments = async () => {
 const loadRecentResults = async () => {
   try {
     const res = await driftApi.getRecent()
-    recentResults.value = res.data
+    const newResults = res.data
+    recentResults.value = newResults
+    saveStateToStorage(STORAGE_KEYS.RECENT_RESULTS, newResults)
+    broadcastState('results_update', newResults)
   } catch (e) {
     console.error('加载最近结果失败:', e)
   }
@@ -123,7 +253,10 @@ const loadRecentResults = async () => {
 const loadLogs = async () => {
   try {
     const res = await evolutionApi.getLogs()
-    evolutionLogs.value = res.data
+    const newLogs = res.data
+    evolutionLogs.value = newLogs
+    saveStateToStorage(STORAGE_KEYS.LOGS, newLogs)
+    broadcastState('logs_update', newLogs)
   } catch (e) {
     console.error('加载日志失败:', e)
   }
@@ -132,7 +265,10 @@ const loadLogs = async () => {
 const loadStatus = async () => {
   try {
     const res = await driftApi.getStatus()
-    isRunning.value = res.data.isRunning
+    const newStatus = res.data.isRunning
+    isRunning.value = newStatus
+    saveStateToStorage(STORAGE_KEYS.IS_RUNNING, newStatus)
+    broadcastState('status_update', newStatus)
   } catch (e) {
     console.error('加载状态失败:', e)
   }
@@ -148,7 +284,10 @@ const toggleDrift = async () => {
       await driftApi.start()
       showSuccess('漂移重组已开始')
     }
-    isRunning.value = !isRunning.value
+    const newStatus = !isRunning.value
+    isRunning.value = newStatus
+    saveStateToStorage(STORAGE_KEYS.IS_RUNNING, newStatus)
+    broadcastState('status_update', newStatus)
   } catch (e) {
     console.error('切换状态失败:', e)
     showError('切换状态失败：' + (e.message || '未知错误'))
@@ -254,7 +393,23 @@ const toggleDisable = async (id, isDisabled) => {
   }
 }
 
+const initBroadcastChannel = () => {
+  if (typeof BroadcastChannel !== 'undefined') {
+    broadcastChannel = new BroadcastChannel(CHANNEL_NAME)
+    broadcastChannel.onmessage = handleBroadcastMessage
+    console.log('BroadcastChannel initialized:', CHANNEL_NAME)
+  } else {
+    console.warn('BroadcastChannel not supported, using localStorage fallback')
+  }
+}
+
 onMounted(() => {
+  syncStateFromStorage()
+  
+  initBroadcastChannel()
+  
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+  
   loadStatus()
   loadFragments()
   loadRecentResults()
@@ -277,6 +432,11 @@ onUnmounted(() => {
   if (pollTimer) clearInterval(pollTimer)
   if (logTimer) clearInterval(logTimer)
   if (fragmentTimer) clearInterval(fragmentTimer)
+  if (broadcastChannel) {
+    broadcastChannel.close()
+    broadcastChannel = null
+  }
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 </script>
 
