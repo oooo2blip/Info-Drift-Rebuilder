@@ -16,6 +16,12 @@ public class Fragment {
         CORE
     }
     
+    public enum Faction {
+        A,
+        B,
+        NEUTRAL
+    }
+    
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -46,6 +52,13 @@ public class Fragment {
     
     @Column(nullable = false)
     private Boolean isDisabled = false;
+    
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private Faction faction = Faction.NEUTRAL;
+    
+    @Column(nullable = false)
+    private Double influenceScore = 0.0;
     
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
